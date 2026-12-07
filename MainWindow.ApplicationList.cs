@@ -355,7 +355,7 @@ public sealed partial class MainWindow
             application.IconSource = await CreateIconSourceAsync(application.IconPng);
     }
 
-    private static async Task PrepareProtectedApplicationIconsAsync(IEnumerable<ProtectedApplication> applications)
+    private static async Task PrepareProtectedApplicationIconsAsync(List<ProtectedApplication> applications)
     {
         var items = applications.ToArray();
         var iconData = await Task.Run(() => items.Select(application => ApplicationIconService.GetIconPng(application.Path)).ToArray());
