@@ -14,13 +14,13 @@ public sealed class CloseWarningExtensionTests
     [Fact]
     public void OffersTheConfiguredIntervalAlongsideTheCommonDurations()
     {
-        Assert.Equal([5, 15, 30, 45, 60], MainWindow.BuildExtensionChoices(45));
+        Assert.Equal((int[])[5, 15, 30, 45, 60], MainWindow.BuildExtensionChoices(45));
     }
 
     [Fact]
     public void DoesNotRepeatTheConfiguredIntervalWhenItAlreadyMatchesAChoice()
     {
-        Assert.Equal([5, 15, 30, 60], MainWindow.BuildExtensionChoices(30));
+        Assert.Equal((int[])[5, 15, 30, 60], MainWindow.BuildExtensionChoices(30));
     }
 
     [Fact]
@@ -28,7 +28,7 @@ public sealed class CloseWarningExtensionTests
     {
         // The selector shows them in this order, so a configured interval longer
         // than every default must not end up in the middle of the list.
-        Assert.Equal([5, 15, 30, 60, 240], MainWindow.BuildExtensionChoices(240));
+        Assert.Equal((int[])[5, 15, 30, 60, 240], MainWindow.BuildExtensionChoices(240));
     }
 
     [Theory]
@@ -36,13 +36,13 @@ public sealed class CloseWarningExtensionTests
     [InlineData(-5)]
     public void IgnoresAnIntervalThatIsNotConfigured(int configuredMinutes)
     {
-        Assert.Equal([5, 15, 30, 60], MainWindow.BuildExtensionChoices(configuredMinutes));
+        Assert.Equal((int[])[5, 15, 30, 60], MainWindow.BuildExtensionChoices(configuredMinutes));
     }
 
     [Fact]
     public void NeverOffersMoreThanThePolicyAllows()
     {
-        Assert.Equal([5, 15, 30, 60], MainWindow.BuildExtensionChoices(PolicyLimitMinutes + 1));
+        Assert.Equal((int[])[5, 15, 30, 60], MainWindow.BuildExtensionChoices(PolicyLimitMinutes + 1));
         Assert.Contains(PolicyLimitMinutes, MainWindow.BuildExtensionChoices(PolicyLimitMinutes));
     }
 }
