@@ -21,6 +21,13 @@ puede perder trabajo que la aplicación externa todavía no haya guardado. El
 producto muestra avisos antes de las acciones de bloqueo y ofrece desinstalación
 mediante el instalador oficial.
 
+Los ejecutables y los scripts de Python se bloquean antes de que el archivo
+empiece a ejecutarse. Un script `.bat` o `.cmd` se detiene mediante la
+supervisión de procesos cuando Windows ya lo ha puesto en marcha, de modo que
+un script muy breve puede terminar antes de esa suspensión. Para un flujo que
+no deba ejecutarse en absoluto, usa un ejecutable o una política de App Control
+de Windows.
+
 ## Cambios en el sistema
 
 La instalación puede registrar el servicio Windows Guardian, una tarea de

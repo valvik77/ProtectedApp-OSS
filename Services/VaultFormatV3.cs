@@ -1075,7 +1075,9 @@ internal static class VaultFormatV3
             // On the first TPM conversion the current container is still
             // password-only. Preserve it permanently before .bak begins to
             // track later TPM-bound versions.
-            if (preservePortableTpmCopy && !File.Exists(portableTpmRecoveryPath))
+            // A later save of an already TPM-bound container must not invent a
+            // portable copy from ciphertext that still needs this computer's TPM.
+            if (preservePortableTpmCopy && !File.Exists(portableTpmRecoveryPath) && IsPasswordOnlyContainer(path))
                 File.Copy(path, portableTpmRecoveryPath, overwrite: false);
             if (createRecoveryBackup)
             {
@@ -1092,6 +1094,23 @@ internal static class VaultFormatV3
             else File.Move(temporaryPath, path, true);
         }
         else File.Move(temporaryPath, path);
+    }
+
+    internal static bool IsPasswordOnlyContainer(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            var prefix = new byte[MagicV3.Length + 1];
+            return stream.Read(prefix, 0, prefix.Length) == prefix.Length
+                && prefix.AsSpan(0, MagicV3.Length).SequenceEqual(MagicV3)
+                && prefix[^1] == VersionV3;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     internal static void DeleteStaleWriteTemporaries(string path)

@@ -25,7 +25,14 @@ public sealed partial class MainWindow
     private void HideToTray(bool showNotification, bool forceLock = false)
     {
         Interlocked.Increment(ref _windowVisibilityGeneration);
-        if (forceLock || _state.LockPanelWhenHidden) _sessionUnlocked = false;
+        if (forceLock || _state.LockPanelWhenHidden)
+        {
+            _sessionUnlocked = false;
+            // The administration token outlives the panel. Drop it, and the
+            // timed-session tokens issued to this process, when the panel locks.
+            _guardianToken = null;
+            if (_guardianManaged) _ = _guardianClient.RevokeSessionAsync();
+        }
         _appWindow.Hide();
         ShowWindow(WindowNative.GetWindowHandle(this), SwHide);
     }

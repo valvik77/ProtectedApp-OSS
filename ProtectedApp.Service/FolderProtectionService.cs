@@ -1,6 +1,7 @@
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -35,13 +36,25 @@ internal sealed class FolderProtectionService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // New folder locks are no longer created. Keep reconciling only while a
+        // previous installation still has an ACL record to restore, then stop
+        // waking every second for work that cannot exist.
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
+            if (TamperState.IsMaintenanceActive())
             {
-                if (!TamperState.IsMaintenanceActive()) Synchronize(policyStore.GetPolicies());
+                try { await Task.Delay(1000, stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+                continue;
             }
+
+            try { Synchronize(policyStore.GetPolicies()); }
             catch (Exception ex) { logger.LogError(ex, "No se pudo reconciliar la protección de carpetas."); }
+
+            bool pending;
+            lock (_sync) pending = _database.Records.Count > 0;
+            if (!pending) return;
+
             try { await Task.Delay(1000, stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         }
@@ -146,8 +159,26 @@ internal sealed class FolderProtectionService(
                 throw new InvalidDataException("La ruta de la carpeta no es válida.");
             var path = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar);
             if (!Directory.Exists(path)) throw new DirectoryNotFoundException("La carpeta seleccionada no existe.");
+            RejectCriticalPath(path);
 
-            var security = FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(path), AccessControlSections.Access);
+            // A record written by Guardian itself is restored exactly, including
+            // a folder that sits outside the profile. Anything else may only
+            // remove Guardian's own deny, and only inside that user's profile,
+            // so this command cannot strip an administrator's deny elsewhere.
+            var recorded = _database.Records.FirstOrDefault(record =>
+                SidEquals(record.UserSid, userSid) && PathsEqual(record.Path, path));
+            if (recorded is not null)
+            {
+                if (Restore(recorded))
+                {
+                    _database.Records.Remove(recorded);
+                    SaveDatabaseLocked();
+                }
+                return;
+            }
+
+            EnsureOrphanRestoreTarget(path, userSid);
+            var security = ReadDirectorySecurityNoFollow(path);
             var sid = new SecurityIdentifier(userSid);
             var locks = security.GetAccessRules(true, false, typeof(SecurityIdentifier))
                 .OfType<FileSystemAccessRule>()
@@ -162,7 +193,7 @@ internal sealed class FolderProtectionService(
             if (locks.Length == 0) return;
 
             foreach (var lockRule in locks) security.RemoveAccessRuleSpecific(lockRule);
-            FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(path), security);
+            WriteDirectorySecurityNoFollow(path, security);
         }
     }
 
@@ -211,6 +242,7 @@ internal sealed class FolderProtectionService(
     {
         Directory.CreateDirectory(GuardianConstants.StateFolder);
         File.WriteAllText(GuardianConstants.MaintenancePath, DateTimeOffset.UtcNow.ToString("O"));
+        GuardianConstants.ApplyHardenedFileSecurity(GuardianConstants.MaintenancePath);
         try { RestoreAll(); }
         catch
         {
@@ -223,7 +255,7 @@ internal sealed class FolderProtectionService(
     {
         ValidateFolder(rule.Path, userSid);
         var path = Path.GetFullPath(rule.Path).TrimEnd(Path.DirectorySeparatorChar);
-        var security = FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(path), AccessControlSections.Access);
+        var security = ReadDirectorySecurityNoFollow(path);
         var sid = new SecurityIdentifier(userSid);
         if (security.GetAccessRules(true, false, typeof(SecurityIdentifier)).OfType<FileSystemAccessRule>()
             .Any(access => access.IdentityReference == sid && access.AccessControlType == AccessControlType.Deny
@@ -242,7 +274,7 @@ internal sealed class FolderProtectionService(
     {
         if (!Directory.Exists(record.Path))
             throw new DirectoryNotFoundException($"La carpeta protegida ya no existe: {record.Path}");
-        var current = FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(record.Path), AccessControlSections.Access);
+        var current = ReadDirectorySecurityNoFollow(record.Path);
         var sid = new SecurityIdentifier(record.UserSid);
         var existingLock = current.GetAccessRules(true, false, typeof(SecurityIdentifier))
             .OfType<FileSystemAccessRule>()
@@ -260,15 +292,14 @@ internal sealed class FolderProtectionService(
         locked.AddAccessRule(new FileSystemAccessRule(sid, FolderLockDeniedRights,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             PropagationFlags.None, AccessControlType.Deny));
-        FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(record.Path), locked);
+        WriteDirectorySecurityNoFollow(record.Path, locked);
         return EnsureShellMetadataReadable(record);
     }
 
     private static bool Restore(FolderAclRecord record)
     {
         if (!Directory.Exists(record.Path)) return false;
-        FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(record.Path),
-            SecurityFromSddl(record.OriginalAccessSddl));
+        WriteDirectorySecurityNoFollow(record.Path, SecurityFromSddl(record.OriginalAccessSddl));
         return RestoreShellMetadataAccess(record);
     }
 
@@ -411,7 +442,16 @@ internal sealed class FolderProtectionService(
             throw new InvalidDataException("Solo se pueden proteger carpetas de unidades NTFS locales.");
         if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("No se pueden proteger enlaces, puntos de montaje ni carpetas redirigidas.");
+        RejectReparseAncestors(path);
+        RejectCriticalPath(path);
 
+        var profile = GetProfilePath(userSid);
+        if (!string.IsNullOrWhiteSpace(profile) && PathsEqual(path, profile))
+            throw new InvalidDataException("No se puede proteger el perfil de usuario completo; elige una subcarpeta.");
+    }
+
+    private void RejectCriticalPath(string path)
+    {
         var critical = new[]
         {
             Environment.GetFolderPath(Environment.SpecialFolder.Windows),
@@ -422,11 +462,115 @@ internal sealed class FolderProtectionService(
         }.Where(value => !string.IsNullOrWhiteSpace(value));
         if (critical.Any(value => PathsOverlap(path, value)))
             throw new InvalidDataException("La carpeta contiene o pertenece a un componente crítico de Windows o ProtectedApp.");
+    }
 
+    private void EnsureOrphanRestoreTarget(string path, string userSid)
+    {
+        var root = Path.GetPathRoot(path)?.TrimEnd(Path.DirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(root) || PathsEqual(path, root))
+            throw new InvalidDataException("No se puede modificar la raíz de una unidad.");
+        var drive = new DriveInfo(Path.GetPathRoot(path)!);
+        if (drive.DriveType != DriveType.Fixed || !drive.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Solo se pueden restaurar bloqueos en unidades NTFS locales.");
+        RejectReparseAncestors(path);
         var profile = GetProfilePath(userSid);
         if (!string.IsNullOrWhiteSpace(profile) && PathsEqual(path, profile))
-            throw new InvalidDataException("No se puede proteger el perfil de usuario completo; elige una subcarpeta.");
+            throw new InvalidDataException("No se puede modificar el perfil de usuario completo.");
+        if (string.IsNullOrWhiteSpace(profile) || !IsInside(path, profile))
+            throw new InvalidDataException("Solo se pueden restaurar bloqueos huérfanos dentro del perfil del usuario.");
     }
+
+    // CreateFile follows every ancestor even when the last component is opened
+    // as a reparse point. A junction anywhere above the folder would make an
+    // ACL write land on the junction's target.
+    private static void RejectReparseAncestors(string path)
+    {
+        var current = Path.GetDirectoryName(path);
+        while (!string.IsNullOrEmpty(current))
+        {
+            var root = Path.GetPathRoot(current);
+            if (string.IsNullOrEmpty(root) || current.Equals(root, StringComparison.OrdinalIgnoreCase)
+                || PathsEqual(current, root.TrimEnd(Path.DirectorySeparatorChar)))
+                break;
+            if (Directory.Exists(current) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("Un directorio superior es un enlace o una carpeta redirigida.");
+            var parent = Path.GetDirectoryName(current);
+            if (parent is null || parent.Equals(current, StringComparison.OrdinalIgnoreCase)) break;
+            current = parent;
+        }
+    }
+
+    private const uint ReadControlRight = 0x00020000;
+    private const uint WriteDacRight = 0x00040000;
+    private const uint DaclSecurityInformation = 0x4;
+    private const uint ProtectedDaclSecurityInformation = 0x80000000;
+
+    private static DirectorySecurity ReadDirectorySecurityNoFollow(string path)
+    {
+        RejectReparseAncestors(path);
+        using var handle = OpenDirectoryNoFollow(path, ReadControlRight);
+        var status = GetSecurityInfo(handle, 1, DaclSecurityInformation,
+            out _, out _, out _, out _, out var descriptor);
+        if (status != 0) throw new System.ComponentModel.Win32Exception((int)status);
+        try
+        {
+            var length = checked((int)GetSecurityDescriptorLength(descriptor));
+            var bytes = new byte[length];
+            Marshal.Copy(descriptor, bytes, 0, length);
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorBinaryForm(bytes);
+            return security;
+        }
+        finally { LocalFree(descriptor); }
+    }
+
+    private static void WriteDirectorySecurityNoFollow(string path, DirectorySecurity security)
+    {
+        RejectReparseAncestors(path);
+        var raw = new RawSecurityDescriptor(security.GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+        if (raw.DiscretionaryAcl is null)
+            throw new InvalidDataException("La carpeta no tiene una lista de acceso que se pueda restaurar.");
+        var daclBytes = new byte[raw.DiscretionaryAcl.BinaryLength];
+        raw.DiscretionaryAcl.GetBinaryForm(daclBytes, 0);
+        var dacl = Marshal.AllocHGlobal(daclBytes.Length);
+        try
+        {
+            Marshal.Copy(daclBytes, 0, dacl, daclBytes.Length);
+            var information = DaclSecurityInformation;
+            if ((raw.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0)
+                information |= ProtectedDaclSecurityInformation;
+            using var handle = OpenDirectoryNoFollow(path, ReadControlRight | WriteDacRight);
+            var status = SetSecurityInfo(handle, 1, information, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+            if (status != 0) throw new System.ComponentModel.Win32Exception((int)status);
+        }
+        finally { Marshal.FreeHGlobal(dacl); }
+    }
+
+    private static SafeFileHandle OpenDirectoryNoFollow(string path, uint access)
+    {
+        var handle = CreateFile(path, access, (uint)(FileShare.ReadWrite | FileShare.Delete),
+            IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return handle;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
+        out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr securityDescriptor);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint SetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
+        IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint GetSecurityDescriptorLength(IntPtr securityDescriptor);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr handle);
 
     private static string? GetProfilePath(string sid)
     {

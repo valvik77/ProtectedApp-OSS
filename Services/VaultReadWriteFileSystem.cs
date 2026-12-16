@@ -14,6 +14,7 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
         | DokanFileAccess.DeleteChild | DokanFileAccess.ChangePermissions | DokanFileAccess.SetOwnership
         | DokanFileAccess.GenericWrite | DokanFileAccess.GenericAll;
     private const long Capacity = 1024L * 1024 * 1024;
+    private const int MaximumEntries = 20_000;
     private const int BlockSize = 64 * 1024;
     private readonly VaultFormatV3.OpenedVault _opened;
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
@@ -152,6 +153,8 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
                 var parent = GetParent(path);
                 if (!_nodes.TryGetValue(parent, out var parentNode) || !parentNode.IsDirectory)
                     return NtStatus.ObjectPathNotFound;
+                if (_nodes.Values.Count(existing => existing.Path.Length > 0) >= MaximumEntries)
+                    return NtStatus.DiskFull;
                 node = new Node(path, info.IsDirectory, 0, DateTime.UtcNow, DateTime.UtcNow, false,
                     null, 0);
                 _nodes[path] = node;
@@ -232,7 +235,9 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
             if (IsRecyclePath(requested) || !_nodes.TryGetValue(requested, out var node))
                 return NtStatus.ObjectNameNotFound;
             if (node.IsDirectory) return NtStatus.InvalidParameter;
-            if (offset + buffer.Length > Capacity) return NtStatus.DiskFull;
+            var nextLength = Math.Max(node.Length, offset + buffer.Length);
+            if (nextLength > Capacity || UsedBytes() - node.Length + nextLength > Capacity)
+                return NtStatus.DiskFull;
             WriteNodeRange(node, buffer, 0, offset, buffer.Length);
             node.Length = Math.Max(node.Length, offset + buffer.Length);
             node.LastWriteUtc = DateTime.UtcNow;
@@ -276,10 +281,16 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
     public NtStatus FindFilesWithPattern(string fileName, string searchPattern,
         out IList<FileInformation> files, IDokanFileInfo info) => FindFilesCore(fileName, searchPattern, out files);
 
-    public NtStatus SetFileAttributes(string fileName, FileAttributes attributes, IDokanFileInfo info) =>
-        _writeProtected ? NtStatus.AccessDenied
-            : !IsRecyclePath(NormalizePath(fileName)) && _nodes.ContainsKey(NormalizePath(fileName))
-                ? NtStatus.Success : NtStatus.ObjectNameNotFound;
+    public NtStatus SetFileAttributes(string fileName, FileAttributes attributes, IDokanFileInfo info)
+    {
+        if (_writeProtected) return NtStatus.AccessDenied;
+        var path = NormalizePath(fileName);
+        lock (_sync)
+        {
+            if (IsRecyclePath(path)) return NtStatus.ObjectNameNotFound;
+            return _nodes.ContainsKey(path) ? NtStatus.Success : NtStatus.ObjectNameNotFound;
+        }
+    }
 
     public NtStatus SetFileTime(string fileName, DateTime? creationTime, DateTime? lastAccessTime,
         DateTime? lastWriteTime, IDokanFileInfo info)
@@ -341,8 +352,22 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
             if (IsRecyclePath(oldPath)) return NtStatus.ObjectNameNotFound;
             if (IsRecyclePath(newPath)) return NtStatus.AccessDenied;
             if (!_nodes.TryGetValue(oldPath, out var node)) return NtStatus.ObjectNameNotFound;
-            if (_nodes.ContainsKey(newPath) && !replace) return NtStatus.ObjectNameCollision;
-            if (_nodes.ContainsKey(newPath)) _nodes.Remove(newPath);
+            if (oldPath.Equals(newPath, StringComparison.OrdinalIgnoreCase)) return NtStatus.Success;
+            if (node.IsDirectory && newPath.StartsWith(oldPath + "/", StringComparison.OrdinalIgnoreCase))
+                return NtStatus.ObjectNameInvalid;
+            var newParent = GetParent(newPath);
+            if (!_nodes.TryGetValue(newParent, out var parentNode) || !parentNode.IsDirectory)
+                return NtStatus.ObjectPathNotFound;
+            if (_nodes.TryGetValue(newPath, out var existing))
+            {
+                if (!replace) return NtStatus.ObjectNameCollision;
+                if (existing.IsDirectory != node.IsDirectory) return NtStatus.AccessDenied;
+                if (existing.IsDirectory && _nodes.Keys.Any(candidate =>
+                        GetParent(candidate).Equals(newPath, StringComparison.OrdinalIgnoreCase)))
+                    return NtStatus.DirectoryNotEmpty;
+                ClearBlocks(existing);
+                _nodes.Remove(newPath);
+            }
             var affected = _nodes.Values.Where(item => item.Path.Equals(oldPath, StringComparison.OrdinalIgnoreCase)
                 || item.Path.StartsWith(oldPath + "/", StringComparison.OrdinalIgnoreCase)).ToArray();
             foreach (var item in affected) _nodes.Remove(item.Path);
@@ -366,6 +391,7 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
             var requested = NormalizePath(fileName);
             if (IsRecyclePath(requested) || !_nodes.TryGetValue(requested, out var node) || node.IsDirectory)
                 return NtStatus.ObjectNameNotFound;
+            if (length > node.Length && UsedBytes() - node.Length + length > Capacity) return NtStatus.DiskFull;
             if (length < node.Length)
                 TruncateNode(node, length);
             node.Length = length;
@@ -929,6 +955,14 @@ internal sealed class VaultReadWriteFileSystem : IDokanOperations, IDisposable
         if (parts.Any(part => part is "." or ".." || part.Contains(':'))) return "\0invalid";
         return string.Join('/', parts);
     }
+    private long UsedBytes()
+    {
+        long total = 0;
+        foreach (var node in _nodes.Values)
+            if (!node.IsDirectory) total += node.Length;
+        return total;
+    }
+
     private static string GetParent(string path) { var i = path.LastIndexOf('/'); return i < 0 ? string.Empty : path[..i]; }
     private static string GetName(string path) { var i = path.LastIndexOf('/'); return i < 0 ? path : path[(i + 1)..]; }
 

@@ -289,6 +289,7 @@ public static class BackupService
             },
             ManagementAutoLockMinutes = autoLock,
             PollIntervalMilliseconds = pollInterval,
+            OpenVaultsReadOnlyByDefault = source.OpenVaultsReadOnlyByDefault,
             VaultBackupDirectory = source.VaultBackupDirectory,
             VaultBackupIntervalHours = Math.Clamp(source.VaultBackupIntervalHours, 1, 24 * 7),
             VaultBackupRetentionCount = Math.Clamp(source.VaultBackupRetentionCount, 1, 20),

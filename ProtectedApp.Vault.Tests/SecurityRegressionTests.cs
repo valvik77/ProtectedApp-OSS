@@ -85,6 +85,43 @@ public sealed class SecurityRegressionTests
     }
 
     [Fact]
+    public async Task ConfigurationBackup_KeepsTheReadOnlyVaultDefault()
+    {
+        const string password = "A long backup password 123!";
+        var bytes = await BackupService.CreateAsync(new BackupSnapshot
+        {
+            Version = 1,
+            OpenVaultsReadOnlyByDefault = true
+        }, password);
+        try
+        {
+            var restored = await BackupService.ReadAsync(bytes, password);
+            Assert.True(restored.OpenVaultsReadOnlyByDefault);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    [Fact]
+    public void PortableTpmRecovery_IsTakenOnlyFromAPasswordContainer()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ProtectedApp.TpmRecovery.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var passwordOnly = Path.Combine(root, "password.pavault");
+            var tpmBound = Path.Combine(root, "tpm.pavault");
+            File.WriteAllBytes(passwordOnly, "PAVLT003\u0003"u8.ToArray());
+            File.WriteAllBytes(tpmBound, "PAVLT004\u0004"u8.ToArray());
+            Assert.True(VaultFormatV3.IsPasswordOnlyContainer(passwordOnly));
+            Assert.False(VaultFormatV3.IsPasswordOnlyContainer(tpmBound));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task EncryptedBackup_RejectsCorruptionAndWrongPassword()
     {
         const string password = "A long backup password 123!";

@@ -28,6 +28,7 @@ public static class GuardianProtocol
     public const string UnlockFolder = "unlock-folder";
     public const string LockFolder = "lock-folder";
     public const string RestoreOrphanedFolderLock = "restore-orphaned-folder-lock";
+    public const string RevokeSession = "revoke-session";
     public const string PrepareUninstall = "prepare-uninstall";
     public const string ClaimPending = "claim-pending";
     public const string DismissPending = "dismiss-pending";

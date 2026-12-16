@@ -284,6 +284,109 @@ public sealed class GuardianPolicyStoreTests
     }
 
     [Fact]
+    public void StatusFiles_AllowAuthenticatedUsersToReadButNotChange()
+    {
+        var authenticatedUsers = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null).Value;
+        foreach (var name in new[]
+        {
+            "guardian-tamper.json", "guardian-protection.version", "guardian-install-error.log",
+            "guardian-update-error.log", "guardian-maintenance.flag"
+        })
+        {
+            var rules = GuardianConstants.CreateHardenedFileSecurity(Path.Combine(GuardianConstants.StateFolder, name))
+                .GetAccessRules(true, false, typeof(SecurityIdentifier))
+                .OfType<FileSystemAccessRule>()
+                .ToArray();
+            var read = Assert.Single(rules, rule => rule.IdentityReference.Value == authenticatedUsers);
+            Assert.Equal(AccessControlType.Allow, read.AccessControlType);
+            Assert.True(read.FileSystemRights.HasFlag(FileSystemRights.ReadData));
+            Assert.False(read.FileSystemRights.HasFlag(FileSystemRights.WriteData));
+            Assert.False(read.FileSystemRights.HasFlag(FileSystemRights.Delete));
+        }
+    }
+
+    [Fact]
+    public void OrphanFolderRestore_RefusesPathsOutsideTheUserProfile()
+    {
+        var service = new FolderProtectionService(
+            new GuardianPolicyStore(),
+            new GuardianOptions(Environment.ProcessPath ?? "ProtectedApp.exe", DiagnosticMode: true),
+            NullLogger<FolderProtectionService>.Instance);
+        var sid = WindowsIdentity.GetCurrent().User!.Value;
+        Assert.Throws<InvalidDataException>(() =>
+            service.RestoreOrphanedGuardianLock(sid, Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+    }
+
+    [Fact]
+    public void OrphanFolderRestore_RefusesAFolderReachedThroughAJunction()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ProtectedApp.OrphanJunction.Tests", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(root, "target");
+        var link = Path.Combine(root, "link");
+        Directory.CreateDirectory(Path.Combine(target, "child"));
+        try
+        {
+            using var linkProcess = Process.Start(new ProcessStartInfo("cmd.exe",
+                $"/c mklink /J \"{link}\" \"{target}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            Assert.NotNull(linkProcess);
+            linkProcess!.WaitForExit();
+            Assert.Equal(0, linkProcess.ExitCode);
+
+            var service = new FolderProtectionService(
+                new GuardianPolicyStore(),
+                new GuardianOptions(Environment.ProcessPath ?? "ProtectedApp.exe", DiagnosticMode: true),
+                NullLogger<FolderProtectionService>.Instance);
+            Assert.Throws<InvalidDataException>(() => service.RestoreOrphanedGuardianLock(
+                WindowsIdentity.GetCurrent().User!.Value, Path.Combine(link, "child")));
+        }
+        finally
+        {
+            try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void OrphanFolderRestore_RemovesOnlyAGuardianDenyInsideTheProfile()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "ProtectedApp.OrphanDeny.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var sid = WindowsIdentity.GetCurrent().User!;
+        // Same mask Guardian writes. A FullControl deny would also remove this
+        // process's right to open the directory; the service does that as SYSTEM.
+        var guardianDeny = FileSystemRights.FullControl
+            & ~(FileSystemRights.ReadAttributes | FileSystemRights.ReadExtendedAttributes | FileSystemRights.Synchronize);
+        try
+        {
+            var before = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
+            before.AddAccessRule(new FileSystemAccessRule(sid, guardianDeny,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Deny));
+            new DirectoryInfo(folder).SetAccessControl(before);
+
+            var service = new FolderProtectionService(
+                new GuardianPolicyStore(),
+                new GuardianOptions(Environment.ProcessPath ?? "ProtectedApp.exe", DiagnosticMode: true),
+                NullLogger<FolderProtectionService>.Instance);
+            service.RestoreOrphanedGuardianLock(sid.Value, folder);
+
+            var after = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access)
+                .GetAccessRules(true, false, typeof(SecurityIdentifier))
+                .OfType<FileSystemAccessRule>();
+            Assert.DoesNotContain(after, rule => rule.IdentityReference.Value == sid.Value
+                && rule.AccessControlType == AccessControlType.Deny);
+        }
+        finally
+        {
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void DirectoryOpusCompatibility_RemovesOnlyPageHeapSettings()
     {
         var path = $@"Software\ProtectedApp.Tests\{Guid.NewGuid():N}";

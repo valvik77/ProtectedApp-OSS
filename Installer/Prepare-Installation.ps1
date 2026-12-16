@@ -17,6 +17,18 @@ $appExecutable = Join-Path $InstallPath 'ProtectedApp.exe'
 
 New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
 Set-Content -LiteralPath $maintenanceFile -Value ([DateTimeOffset]::UtcNow.ToString('O')) -Encoding ASCII
+# The unelevated panel must be able to see this flag or it will ignore
+# --shutdown-for-update. Users still cannot create the flag: the directory
+# remains writable only by SYSTEM and Administrators.
+$maintenanceAcl = Get-Acl -LiteralPath $maintenanceFile
+$maintenanceAcl.SetAccessRuleProtection($true, $false)
+foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+    $identity = New-Object System.Security.Principal.SecurityIdentifier($sid)
+    $maintenanceAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')))
+}
+$readers = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-11')
+$maintenanceAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($readers, 'Read, Synchronize', 'Allow')))
+Set-Acl -LiteralPath $maintenanceFile -AclObject $maintenanceAcl
 # The installed agent will be stopped deliberately below. Forget the old
 # observation while maintenance is active so the replacement service does
 # not classify the short update window as a forced termination.

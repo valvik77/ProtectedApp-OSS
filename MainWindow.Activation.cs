@@ -156,6 +156,14 @@ public sealed partial class MainWindow
     private async Task ShutdownForUpdateAsync()
     {
         if (Interlocked.Exchange(ref _updateShutdownRequested, 1) != 0) return;
+        // The argument alone is not authorization. Only a maintenance flag
+        // written by the elevated installer, and still inside its ten-minute
+        // window, may close the panel and unmount vaults.
+        if (!GuardianMaintenance.IsActive())
+        {
+            Interlocked.Exchange(ref _updateShutdownRequested, 0);
+            return;
+        }
         if (await LockAllVaultsAsync(showErrors: false) < 0)
         {
             Interlocked.Exchange(ref _updateShutdownRequested, 0);

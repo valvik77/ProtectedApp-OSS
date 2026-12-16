@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Guardian-ScheduledTask.ps1')
+. (Join-Path $PSScriptRoot 'Integrity-Transaction.ps1')
 $serviceName = 'ProtectedAppGuardian'
 $taskName = 'ProtectedApp Guardian Health Check'
 $eventSource = 'ProtectedAppGuardian'
@@ -15,6 +16,7 @@ if (-not $isAdmin) {
 
 New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
 Set-Content -LiteralPath $maintenanceFile -Value ([DateTimeOffset]::UtcNow.ToString('O')) -Encoding ASCII
+Grant-ProtectedAppStatusRead $maintenanceFile
 $removeState = $false
 try {
     # Restaurar primero evita dejar una carpeta bloqueada si la desinstalación

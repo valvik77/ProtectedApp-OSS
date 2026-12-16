@@ -1,5 +1,13 @@
 param()
 
+function Get-Sha256Hex([byte[]]$Bytes) {
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        return -join ($algorithm.ComputeHash($Bytes) | ForEach-Object { $_.ToString('X2') })
+    }
+    finally { $algorithm.Dispose() }
+}
+
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
@@ -40,7 +48,7 @@ foreach ($relativePath in $trackedFiles) {
                 throw 'El archivo no contiene exclusivamente un certificado X.509 público.'
             }
             $rawCertificate = [IO.File]::ReadAllBytes($fullPath)
-            $certificateHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($rawCertificate))
+            $certificateHash = Get-Sha256Hex $rawCertificate
             $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($rawCertificate)
             try {
                 $codeSigningOid = '1.3.6.1.5.5.7.3.3'
@@ -70,6 +78,7 @@ foreach ($relativePath in $trackedFiles) {
     }
 
     $fullPath = Join-Path $projectRoot $relativePath
+    if (-not (Test-Path -LiteralPath $fullPath)) { continue }
     $content = [IO.File]::ReadAllText($fullPath)
     if ($content -match $privateKeyPattern) {
         $findings.Add("Material de clave privada detectado en: $normalizedPath")

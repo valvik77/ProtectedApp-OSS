@@ -203,6 +203,7 @@ internal sealed class GuardianPolicyStore
     {
         Directory.CreateDirectory(GuardianConstants.StateFolder);
         File.WriteAllText(GuardianConstants.VersionPath, GuardianConstants.ProtectionVersion);
+        GuardianConstants.ApplyHardenedFileSecurity(GuardianConstants.VersionPath);
     }
 
     private static GuardianPolicy Clone(GuardianPolicy policy) => new()

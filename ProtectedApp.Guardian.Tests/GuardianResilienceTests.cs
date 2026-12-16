@@ -181,6 +181,22 @@ public sealed class GuardianResilienceTests
     }
 
     [Fact]
+    public void AuthenticodeBinding_RejectsAFileThatWasNeverSigned()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ProtectedApp.Authenticode.Tests", Guid.NewGuid().ToString("N") + ".exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            File.WriteAllText(path, "not a signed image");
+            Assert.False(GuardianIntegrity.AuthenticodeBindsToFile(path));
+        }
+        finally
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+    }
+
+    [Fact]
     public void IntegrityBaseline_RejectsMissingSignerIdentity()
     {
         var root = Path.Combine(Path.GetTempPath(), "ProtectedApp", Guid.NewGuid().ToString("N"));

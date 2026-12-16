@@ -33,6 +33,7 @@ trap {
         New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
         $message = "{0:O}`r`n{1}`r`n{2}" -f [DateTimeOffset]::UtcNow, $_.Exception.Message, $_.ScriptStackTrace
         Set-Content -LiteralPath $installErrorFile -Value $message -Encoding UTF8
+        Grant-ProtectedAppStatusRead $installErrorFile
     }
     catch { }
     exit 1
@@ -73,6 +74,7 @@ foreach ($staleGuardianFile in $staleGuardianFiles) {
 }
 
 Set-Content -LiteralPath $maintenanceFile -Value ([DateTimeOffset]::UtcNow.ToString('O')) -Encoding ASCII
+Grant-ProtectedAppStatusRead $maintenanceFile
 try {
     Stop-GuardianHealthTask $taskName
 

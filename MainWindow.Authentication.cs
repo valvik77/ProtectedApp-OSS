@@ -159,7 +159,7 @@ public sealed partial class MainWindow
                         "Contraseña incorrecta al intentar desbloquear la aplicación");
                     return UnlockAttemptResult.FromGuardian(guardianResponse, acceptPasswordWithoutLaunch: true);
                 },
-                _state.UseWindowsHello,
+                _state.UseWindowsHello && !string.IsNullOrWhiteSpace(_guardianToken),
                 async () =>
                 {
                     guardianResponse = await _guardianClient.AuthorizeAndLaunchAsync(app.Id, null, _guardianToken);

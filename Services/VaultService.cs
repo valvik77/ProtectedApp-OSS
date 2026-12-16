@@ -1117,11 +1117,16 @@ public sealed class VaultService : IDisposable
                                        or ObjectDisposedException or InvalidDataException
                                        or CryptographicException or JsonException)
             {
-                _virtualSessions.TryRemove(vault.Id, out _);
-                vault.IsMounted = false;
-                vault.IsReadOnlyMounted = false;
-                vault.MountPath = null;
-                vault.SessionExpiresUtc = null;
+                // A failed journal save never disposed the drive. Keep the
+                // session so the in-memory blocks can be committed again.
+                if (virtualSession.IsDisposed)
+                {
+                    _virtualSessions.TryRemove(vault.Id, out _);
+                    vault.IsMounted = false;
+                    vault.IsReadOnlyMounted = false;
+                    vault.MountPath = null;
+                    vault.SessionExpiresUtc = null;
+                }
                 LastError = $"No se pudo desmontar la unidad virtual: {ex.Message}";
                 return false;
             }
@@ -2312,6 +2317,7 @@ public sealed class VaultService : IDisposable
             writableOperations?.ListRecycledEntries() ?? [];
         public string? RestoreRecycledEntry(string id) => writableOperations?.RestoreRecycledEntry(id);
         public bool DiscardRecycledEntry(string id) => writableOperations?.DiscardRecycledEntry(id) == true;
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
         public bool IsRunning
         {
             get
@@ -2338,15 +2344,18 @@ public sealed class VaultService : IDisposable
         public async Task CommitAndDisposeAsync(VaultContainer vault)
         {
             if (writableOperations is null) { Dispose(); return; }
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(VirtualVaultSession));
+            // The journal is the only durable copy of blocks that still live
+            // in memory. If it cannot be written, leave the drive mounted.
+            await writableOperations.SaveJournalAsync();
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 throw new ObjectDisposedException(nameof(VirtualVaultSession));
             try
             {
-                // Persist a recovery journal before asking Dokany to close.
                 // Cleanup and FlushFileBuffers are invoked by Dokany during
                 // disposal; letting them synchronously write the same journal
                 // could deadlock the unmount and leave a zero-byte .v3tmp.
-                await writableOperations.SaveJournalAsync();
                 writableOperations.SuspendJournalCallbacks();
 
                 // Dokany waits for Explorer handles to close. Running that

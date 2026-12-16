@@ -189,6 +189,8 @@ internal static class TamperState
         var temp = path + ".tmp-" + Environment.ProcessId;
         File.WriteAllText(temp, JsonSerializer.Serialize(value, JsonOptions));
         File.Move(temp, path, true);
+        if (string.Equals(path, GuardianConstants.TamperPath, StringComparison.OrdinalIgnoreCase))
+            GuardianConstants.ApplyHardenedFileSecurity(path);
     }
 
     private static List<TamperSignal> ReadSignals()

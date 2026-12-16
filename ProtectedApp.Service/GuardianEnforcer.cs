@@ -37,6 +37,7 @@ internal sealed class GuardianEnforcer(
     private readonly ConcurrentDictionary<uint, byte> _reportedMissingAgentSessions = new();
     private readonly ConcurrentDictionary<uint, AgentRecoveryState> _agentRecovery = new();
     private bool _healthTaskIncidentActive;
+    private int _rejectedAgentIdentity;
     private readonly ConcurrentDictionary<string, ScriptHostAuthorization> _scriptHostAuthorizations =
         new(StringComparer.OrdinalIgnoreCase);
     private CancellationToken _stoppingToken;
@@ -1207,6 +1208,14 @@ internal sealed class GuardianEnforcer(
     {
         var sessionId = InteractiveProcessLauncher.GetActiveSessionId();
         if (sessionId is null || !File.Exists(options.AppPath)) return;
+        // The same identity hash required of privileged IPC. A replaced
+        // ProtectedApp.exe must not be started again with the service account.
+        if (!GuardianAgentIdentity.Matches(options.AppPath))
+        {
+            if (Interlocked.Exchange(ref _rejectedAgentIdentity, 1) == 0)
+                logger.LogWarning("No se reinició la interfaz porque su identidad no coincide con la instalación de Guardian.");
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         if (TamperState.IsAgentHeartbeatFresh(sessionId.Value))
         {

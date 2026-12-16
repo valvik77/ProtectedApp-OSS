@@ -131,6 +131,11 @@ public sealed class GuardianClient
         Token = token
     });
 
+    public Task<GuardianResponse> RevokeSessionAsync() => SendAsync(new GuardianRequest
+    {
+        Type = GuardianProtocol.RevokeSession
+    });
+
     public Task<GuardianResponse> RestoreOrphanedFolderLockAsync(string path, string token) => SendAsync(new GuardianRequest
     {
         Type = GuardianProtocol.RestoreOrphanedFolderLock,

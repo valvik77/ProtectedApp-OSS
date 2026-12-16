@@ -116,10 +116,55 @@ internal static class GuardianConstants
         return security;
     }
 
-    internal static FileSecurity CreateHardenedFileSecurity(string path) =>
-        PathsEqual(path, Path.Combine(StateFolder, "ProtectedApp.Gate.exe"))
-            ? CreateGateFileSecurity()
-            : CreateFileSecurity();
+    internal static FileSecurity CreateHardenedFileSecurity(string path)
+    {
+        if (PathsEqual(path, Path.Combine(StateFolder, "ProtectedApp.Gate.exe")))
+            return CreateGateFileSecurity();
+        // The panel runs as the signed-in user and has to notice tampering,
+        // a failed install and an update that is already in progress. These
+        // files stay unwritable: only an administrator can create the
+        // maintenance flag that authorizes --shutdown-for-update.
+        return IsUserReadableStatusFile(path) ? CreateUserReadableStatusSecurity() : CreateFileSecurity();
+    }
+
+    internal static void ApplyHardenedFileSecurity(string path)
+    {
+        try
+        {
+            // Tests point the state folder at a temporary directory they still
+            // have to delete. Leave that ACL alone.
+            if (!File.Exists(path)
+                || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PROTECTEDAPP_GUARDIAN_DATA_DIR")))
+                return;
+            FileSystemAclExtensions.SetAccessControl(new FileInfo(path), CreateHardenedFileSecurity(path));
+        }
+        catch { }
+    }
+
+    private static bool IsUserReadableStatusFile(string path)
+    {
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch { return false; }
+        var parent = Path.GetDirectoryName(full);
+        if (parent is null || !PathsEqual(parent, StateFolder)) return false;
+        var name = Path.GetFileName(full);
+        return name.Equals("guardian-tamper.json", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("guardian-protection.version", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("guardian-install-error.log", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("guardian-update-error.log", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("guardian-maintenance.flag", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static FileSecurity CreateUserReadableStatusSecurity()
+    {
+        var security = CreateFileSecurity();
+        security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            FileSystemRights.Read | FileSystemRights.Synchronize,
+            AccessControlType.Allow));
+        return security;
+    }
 
     private static void HardenExistingEntries(string root)
     {

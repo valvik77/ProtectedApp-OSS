@@ -21,6 +21,11 @@ close protected processes, so unsaved work in an external application can be
 lost. The product warns before lock actions and provides removal through the
 official installer.
 
+Executables and Python scripts are blocked before the file starts. A `.bat` or
+`.cmd` script is stopped by process monitoring after Windows has already begun
+running it, so a very short script can finish before that suspension. For a
+flow that must not run at all, use an executable or a Windows App Control policy.
+
 ## System changes
 
 Installation can register the Guardian Windows service, a recovery task running

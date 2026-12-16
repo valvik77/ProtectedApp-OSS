@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -158,6 +159,13 @@ internal static class GuardianIntegrity
     {
         try
         {
+            // CreateFromSignedFile reads a certificate embedded in the file
+            // even when that signature does not cover the bytes. WinVerifyTrust
+            // is what rejects a copied or altered signature. An untrusted or
+            // expired root is still accepted: development builds are self-signed,
+            // and the pinned thumbprint is the actual identity check. A bad
+            // digest or a missing signature is not.
+            if (!AuthenticodeBindsToFile(path)) return null;
 #pragma warning disable SYSLIB0057 // This extracts an Authenticode signer from an executable; X509CertificateLoader only loads certificate files.
             using var certificate = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
 #pragma warning restore SYSLIB0057
@@ -166,6 +174,84 @@ internal static class GuardianIntegrity
         }
         catch { return null; }
     }
+
+    internal static bool AuthenticodeBindsToFile(string path)
+    {
+        try
+        {
+            var status = unchecked((uint)VerifyAuthenticodeBinding(path));
+            return status is 0 or 0x800B0109 or 0x800B010D or 0x800B0101;
+        }
+        catch { return false; }
+    }
+
+    private static readonly Guid WinTrustActionGenericVerifyV2 = new("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+
+    private static int VerifyAuthenticodeBinding(string filePath)
+    {
+        var pathPointer = Marshal.StringToCoTaskMemUni(filePath);
+        var fileInfoPointer = IntPtr.Zero;
+        try
+        {
+            var fileInfo = new WinTrustFileInfo
+            {
+                StructSize = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+                FilePath = pathPointer
+            };
+            fileInfoPointer = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPointer, false);
+            var trustData = new WinTrustData
+            {
+                StructSize = (uint)Marshal.SizeOf<WinTrustData>(),
+                UiChoice = 2,
+                // Integrity checks run offline and often. Do not consult
+                // revocation servers; the thumbprint pin is the trust decision.
+                RevocationChecks = 0,
+                UnionChoice = 1,
+                FileInfo = fileInfoPointer,
+                StateAction = 0,
+                ProviderFlags = 0x1000,
+                UiContext = 0
+            };
+            return WinVerifyTrust(IntPtr.Zero, WinTrustActionGenericVerifyV2, ref trustData);
+        }
+        finally
+        {
+            if (fileInfoPointer != IntPtr.Zero) Marshal.FreeHGlobal(fileInfoPointer);
+            Marshal.FreeCoTaskMem(pathPointer);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustFileInfo
+    {
+        public uint StructSize;
+        public IntPtr FilePath;
+        public IntPtr FileHandle;
+        public IntPtr KnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustData
+    {
+        public uint StructSize;
+        public IntPtr PolicyCallbackData;
+        public IntPtr SipClientData;
+        public uint UiChoice;
+        public uint RevocationChecks;
+        public uint UnionChoice;
+        public IntPtr FileInfo;
+        public uint StateAction;
+        public IntPtr StateData;
+        public IntPtr UrlReference;
+        public uint ProviderFlags;
+        public uint UiContext;
+        public IntPtr SignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true, PreserveSig = true)]
+    private static extern int WinVerifyTrust(IntPtr windowHandle,
+        [MarshalAs(UnmanagedType.LPStruct)] Guid actionId, ref WinTrustData trustData);
 
     private static void CreateBaseline(IEnumerable<IntegrityTarget> targets, string manifestPath, string recoveryFolder,
         string? signerThumbprint)

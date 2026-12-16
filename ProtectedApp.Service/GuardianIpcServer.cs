@@ -331,6 +331,11 @@ internal sealed class GuardianIpcServer(
                 folderProtection.Lock(callerSid, request.RuleId.Value);
                 return Ok();
 
+            case GuardianProtocol.RevokeSession:
+                if (!IsTrustedInteractiveAgent(callerPid)) return Fail("El origen de la solicitud no es válido.");
+                RevokeCallerTokens(callerSid, callerPid);
+                return Ok();
+
             case GuardianProtocol.RestoreOrphanedFolderLock:
                 if (!IsTrustedInteractiveAgent(callerPid)) return Fail("El origen de la solicitud no es válido.");
                 if (!ValidateToken(request.Token, callerSid, callerPid))
@@ -689,6 +694,16 @@ internal sealed class GuardianIpcServer(
         && auth.ProcessId == processId && auth.TimedRuleId == ruleId
         && (auth.ProcessStartedUtc is null || auth.ProcessStartedUtc == GetProcessStartedUtc(processId))
         && string.Equals(auth.UserSid, sid, StringComparison.OrdinalIgnoreCase);
+
+    private void RevokeCallerTokens(string sid, int processId)
+    {
+        foreach (var token in _tokens)
+        {
+            if (token.Value.ProcessId == processId
+                && string.Equals(token.Value.UserSid, sid, StringComparison.OrdinalIgnoreCase))
+                _tokens.TryRemove(token.Key, out _);
+        }
+    }
 
     private void CleanupTokens()
     {

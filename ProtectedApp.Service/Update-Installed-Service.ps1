@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Integrity-Transaction.ps1')
+. (Join-Path $PSScriptRoot 'Guardian-ScheduledTask.ps1')
 $serviceName = 'ProtectedAppGuardian'
 $taskName = 'ProtectedApp Guardian Health Check'
 $stateFolder = Join-Path $env:ProgramData 'ProtectedApp'
@@ -30,13 +32,11 @@ trap {
         New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
         $message = "{0:O}`r`n{1}`r`n{2}" -f [DateTimeOffset]::UtcNow, $_.Exception.Message, $_.ScriptStackTrace
         Set-Content -LiteralPath $updateErrorFile -Value $message -Encoding UTF8
+        Grant-ProtectedAppStatusRead $updateErrorFile
     }
     catch { }
     exit 1
 }
-
-. (Join-Path $PSScriptRoot 'Integrity-Transaction.ps1')
-. (Join-Path $PSScriptRoot 'Guardian-ScheduledTask.ps1')
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if (-not $service) {
@@ -49,6 +49,7 @@ if (-not (Test-Path -LiteralPath $sourceGateExe)) { throw "No se encuentra $sour
 
 New-Item -ItemType Directory -Path $stateFolder -Force | Out-Null
 Set-Content -LiteralPath $maintenanceFile -Value ([DateTimeOffset]::UtcNow.ToString('O')) -Encoding ASCII
+Grant-ProtectedAppStatusRead $maintenanceFile
 Remove-Item -LiteralPath $agentLeaseFile -Force -ErrorAction SilentlyContinue
 try {
     Stop-GuardianHealthTask $taskName

@@ -137,3 +137,16 @@ function New-GuardianIntegrityBaseline {
         Remove-Item -LiteralPath $manifestTemporary -Force -ErrorAction SilentlyContinue
     }
 }
+
+function Grant-ProtectedAppStatusRead([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $acl = Get-Acl -LiteralPath $Path
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+        $identity = New-Object System.Security.Principal.SecurityIdentifier($sid)
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')))
+    }
+    $users = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-11')
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($users, 'Read, Synchronize', 'Allow')))
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
