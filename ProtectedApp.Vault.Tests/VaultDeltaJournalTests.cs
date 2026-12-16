@@ -118,7 +118,7 @@ public sealed class VaultDeltaJournalTests
             using var opened = await VaultFormatV3.OpenAsync(vaultPath, password);
             var block = new byte[64 * 1024];
             "hello"u8.CopyTo(block);
-            using var snapshot = new VaultJournalSnapshot([
+            using var snapshot = new VaultJournalSnapshot((VaultJournalNode[])[
                 new VaultJournalNode("Docs", true, 0, DateTime.UtcNow, DateTime.UtcNow,
                     false, null, 0, null),
                 new VaultJournalNode("Docs/note.txt", false, 5, DateTime.UtcNow, DateTime.UtcNow,
@@ -137,7 +137,7 @@ public sealed class VaultDeltaJournalTests
                 Assert.Equal("hello", System.Text.Encoding.UTF8.GetString(bytes));
             }
 
-            using (var invalid = new VaultJournalSnapshot([
+            using (var invalid = new VaultJournalSnapshot((VaultJournalNode[])[
                        new VaultJournalNode("invalid.txt", false, 1, DateTime.UtcNow, DateTime.UtcNow,
                            false, null, 0, new Dictionary<long, byte[]> { [long.MaxValue] = new byte[64 * 1024] })
                    ]))
@@ -169,7 +169,7 @@ public sealed class VaultDeltaJournalTests
         {
             await VaultFormatV3.WriteNewAsync(vault, vaultPath, password, sourceRoot,
                 createRecoveryBackup: false);
-            using var snapshot = new VaultJournalSnapshot([
+            using var snapshot = new VaultJournalSnapshot((VaultJournalNode[])[
                 new VaultJournalNode("new.txt", false, 8, DateTime.UtcNow, DateTime.UtcNow,
                     true, "old.txt", 8, null)
             ]);

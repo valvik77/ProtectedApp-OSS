@@ -74,7 +74,7 @@ public sealed class VaultCorruptionRecoveryTests
         {
             using var service = new VaultService();
             using var opened = await VaultFormatV3.OpenAsync(fixture.VaultPath, VaultPassword);
-            using var snapshot = new VaultJournalSnapshot([
+            using var snapshot = new VaultJournalSnapshot((VaultJournalNode[])[
                 new VaultJournalNode("note.txt", false, 5, DateTime.UtcNow, DateTime.UtcNow,
                     false, null, 0, new Dictionary<long, byte[]> { [0] = "hello"u8.ToArray() })
             ]);
@@ -140,7 +140,7 @@ public sealed class VaultCorruptionRecoveryTests
                 () => Task.FromResult<Stream>(new MemoryStream(new byte[64], writable: false)));
 
             await Assert.ThrowsAsync<IOException>(() => VaultFormatV3.WriteFromVirtualEntriesAsync(
-                opened.Vault, [source], fixture.VaultPath, opened.PasswordKey, opened.Salt, opened.DataKey,
+                opened.Vault, (VaultFormatV3.VirtualEntrySource[])[source], fixture.VaultPath, opened.PasswordKey, opened.Salt, opened.DataKey,
                 opened.TpmBinding, createRecoveryBackup: false));
 
             Assert.Equal(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(fixture.VaultPath)));
@@ -170,7 +170,7 @@ public sealed class VaultCorruptionRecoveryTests
                     DateTime.UtcNow, DateTime.UtcNow,
                     () => Task.FromResult<Stream>(Stream.Null));
                 await Assert.ThrowsAsync<InvalidDataException>(() => VaultFormatV3.WriteFromVirtualEntriesAsync(
-                    opened.Vault, [source], fixture.VaultPath, opened.PasswordKey, opened.Salt, opened.DataKey,
+                    opened.Vault, (VaultFormatV3.VirtualEntrySource[])[source], fixture.VaultPath, opened.PasswordKey, opened.Salt, opened.DataKey,
                     opened.TpmBinding, createRecoveryBackup: false));
             }
 

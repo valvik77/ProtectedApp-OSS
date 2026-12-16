@@ -5,13 +5,13 @@ public static class AppLaunchMode
     private static readonly string[] SilentArguments =
         ["--background", "--service-managed", "--recovered", "--post-install"];
 
-    public static bool IsPostInstall(IEnumerable<string> commandLine) =>
+    public static bool IsPostInstall(string[] commandLine) =>
         commandLine.Any(argument => argument.Equals("--post-install", StringComparison.OrdinalIgnoreCase));
 
-    public static bool ShouldOpenInitialSetup(IEnumerable<string> commandLine, bool hasMasterPassword) =>
+    public static bool ShouldOpenInitialSetup(string[] commandLine, bool hasMasterPassword) =>
         IsPostInstall(commandLine) && !hasMasterPassword;
 
-    public static bool IsSilent(IEnumerable<string> commandLine) =>
+    public static bool IsSilent(string[] commandLine) =>
         commandLine.Any(argument =>
             SilentArguments.Contains(argument, StringComparer.OrdinalIgnoreCase)
             || argument.Equals("--open-folder", StringComparison.OrdinalIgnoreCase)

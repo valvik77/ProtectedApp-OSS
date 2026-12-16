@@ -1721,7 +1721,7 @@ public sealed partial class MainWindow
             if (!primaryExists && pendingWriteRecovery is not null)
             {
                 var recoveryDialog = CreateDialog("Escritura interrumpida detectada",
-                    CreatePendingWriteRecoveryDetails([pendingWriteRecovery], backupInfo),
+                    CreatePendingWriteRecoveryDetails((VaultWriteRecoveryCandidate[])[pendingWriteRecovery], backupInfo),
                     "Restaurar temporal", "Cancelar");
                 if (backupInfo.BackupExists) recoveryDialog.SecondaryButtonText = "Usar copia anterior";
                 var recoveryResult = await recoveryDialog.ShowAsync();

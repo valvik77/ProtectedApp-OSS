@@ -27,13 +27,13 @@ public static class VaultActivationRequest
         catch (System.Security.SecurityException) { }
     }
 
-    public static string? TryGetVaultActionPath(IEnumerable<string> arguments)
+    public static string? TryGetVaultActionPath(string[] arguments)
         => TryGetPathAfterArgument(arguments, "--vault-action");
 
-    public static string? TryGetVaultOpenPath(IEnumerable<string> arguments)
+    public static string? TryGetVaultOpenPath(string[] arguments)
         => TryGetPathAfterArgument(arguments, "--open-vault");
 
-    private static string? TryGetPathAfterArgument(IEnumerable<string> arguments, string marker)
+    private static string? TryGetPathAfterArgument(string[] arguments, string marker)
     {
         var values = arguments.ToArray();
         for (var index = 0; index < values.Length - 1; index++)
@@ -45,7 +45,7 @@ public static class VaultActivationRequest
         return null;
     }
 
-    public static string? TryGetVaultUnmountDrive(IEnumerable<string> arguments)
+    public static string? TryGetVaultUnmountDrive(string[] arguments)
     {
         var values = arguments.ToArray();
         for (var index = 0; index < values.Length - 1; index++)
@@ -56,7 +56,7 @@ public static class VaultActivationRequest
         return null;
     }
 
-    public static string? TryGetVaultPath(IEnumerable<string> arguments)
+    public static string? TryGetVaultPath(string[] arguments)
     {
         foreach (var argument in arguments.Skip(1))
         {
