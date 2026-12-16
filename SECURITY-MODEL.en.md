@@ -19,7 +19,9 @@ BitLocker, Secure Boot, Windows accounts, backups, and App Control/WDAC policies
 Application protection controls access from a normal Windows session. Locking can
 close protected processes, so unsaved work in an external application can be
 lost. The product warns before lock actions and provides removal through the
-official installer.
+official installer. A local installation without an Authenticode signature is
+pinned to the hash of Guardian, Gate, and the application. It cannot replace an
+installation that was already signed, and an altered signature is still rejected.
 
 Executables and Python scripts are blocked before the file starts. A `.bat` or
 `.cmd` script is stopped by process monitoring after Windows has already begun

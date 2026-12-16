@@ -1,4 +1,4 @@
-# Snapshot bytes, including absence, before replacing any installed component.
+﻿# Snapshot bytes, including absence, before replacing any installed component.
 # Rollback must never calculate a new trusted baseline from installed binaries.
 function Save-GuardianTransaction {
     param([string]$StateFolder, [string]$TransactionFolder)
@@ -73,23 +73,47 @@ function Read-GuardianSignerIdentity {
     throw 'La identidad de firma instalada no es válida.'
 }
 
+# Matches GuardianIntegrity.UnsignedDevelopmentIdentity. A local build with no
+# Authenticode signature is pinned by hash. It must not replace a signed install.
+$script:UnsignedGuardianIdentity = '0000000000000000000000000000000000000000'
+
+function Get-ProtectedAppSignatureIdentity {
+    param($Signature)
+    if ($null -eq $Signature) { return $null }
+    if ([string]$Signature.Status -eq 'NotSigned') { return $script:UnsignedGuardianIdentity }
+    if ([string]$Signature.Status -ne 'Valid' -or $null -eq $Signature.SignerCertificate) { return $null }
+    $thumbprint = (([string]$Signature.SignerCertificate.Thumbprint) -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
+    if ($thumbprint.Length -ne 40 -or $thumbprint -eq $script:UnsignedGuardianIdentity) { return $null }
+    return $thumbprint
+}
+
 function Set-GuardianSignerIdentity {
     param([string]$PreviousIdentity, [string]$GuardianPath, [string]$GatePath, [string]$IdentityPath)
-    $guardianSignature = Get-AuthenticodeSignature -LiteralPath $GuardianPath
-    $gateSignature = Get-AuthenticodeSignature -LiteralPath $GatePath
-    $guardianIdentity = (([string]$guardianSignature.SignerCertificate.Thumbprint) -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
-    $gateIdentity = (([string]$gateSignature.SignerCertificate.Thumbprint) -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
-    $signedPair = $guardianSignature.Status -eq 'Valid' -and $gateSignature.Status -eq 'Valid' -and
-        $guardianIdentity.Length -eq 40 -and $guardianIdentity -eq $gateIdentity
-
-    if (-not $signedPair) {
+    $guardianIdentity = Get-ProtectedAppSignatureIdentity (Get-AuthenticodeSignature -LiteralPath $GuardianPath)
+    $gateIdentity = Get-ProtectedAppSignatureIdentity (Get-AuthenticodeSignature -LiteralPath $GatePath)
+    if ([string]::IsNullOrWhiteSpace($guardianIdentity) -or $guardianIdentity -ne $gateIdentity) {
         throw 'Guardian y Gate deben tener una firma Authenticode válida de la misma identidad.'
     }
+    $unsigned = $guardianIdentity -eq $script:UnsignedGuardianIdentity
     if (-not [string]::IsNullOrWhiteSpace($PreviousIdentity)) {
-        if ($guardianIdentity -ne $PreviousIdentity) { throw 'La actualización está firmada por una identidad distinta a la instalada.' }
+        if ($unsigned -and $PreviousIdentity -ne $script:UnsignedGuardianIdentity) {
+            throw 'Una instalación firmada no puede sustituirse por binarios sin firma.'
+        }
+        if (-not $unsigned -and $PreviousIdentity -ne $script:UnsignedGuardianIdentity -and $guardianIdentity -ne $PreviousIdentity) {
+            throw 'La actualización está firmada por una identidad distinta a la instalada.'
+        }
     }
     Set-Content -LiteralPath $IdentityPath -Value $guardianIdentity -Encoding ASCII
     return $guardianIdentity
+}
+
+function Test-ProtectedAppSharesGuardianIdentity {
+    param([string]$AppPath, [string]$GuardianIdentity)
+    $appIdentity = Get-ProtectedAppSignatureIdentity (Get-AuthenticodeSignature -LiteralPath $AppPath)
+    if ($appIdentity -ne $GuardianIdentity) {
+        throw 'ProtectedApp debe conservar una firma válida del mismo editor que Guardian.'
+    }
+    return $appIdentity
 }
 
 function New-GuardianIntegrityBaseline {

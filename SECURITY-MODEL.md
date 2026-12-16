@@ -19,7 +19,9 @@ La protección de aplicaciones controla el acceso desde una sesión normal de
 Windows. Puede cerrar procesos protegidos al bloquearse y, por ello, una persona
 puede perder trabajo que la aplicación externa todavía no haya guardado. El
 producto muestra avisos antes de las acciones de bloqueo y ofrece desinstalación
-mediante el instalador oficial.
+mediante el instalador oficial. Una instalación local sin firma Authenticode
+queda fijada por el hash de Guardian, Gate y la aplicación. No puede sustituir
+a una instalación ya firmada, y una firma alterada sigue rechazándose.
 
 Los ejecutables y los scripts de Python se bloquean antes de que el archivo
 empiece a ejecutarse. Un script `.bat` o `.cmd` se detiene mediante la

@@ -161,7 +161,7 @@ internal sealed class GuardianIpcServer(
                     IntegrityDetail = integrity.Detail,
                     AuditTrailHealthy = TamperState.IsAuditTrailValid(),
                     SafeRecoveryActive = File.Exists(GuardianConstants.SafeRecoveryPath),
-                    SignatureIdentityConfigured = File.Exists(GuardianConstants.SignerIdentityPath),
+                    SignatureIdentityConfigured = GuardianIntegrity.HasPinnedAuthenticodeIdentity(),
                     InstalledProtectionVersion = GuardianSystemDiagnostics.GetInstalledProtectionVersion()
                 };
 

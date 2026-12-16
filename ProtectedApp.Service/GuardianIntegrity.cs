@@ -10,6 +10,9 @@ internal static class GuardianIntegrity
     private const int ManifestVersion = 1;
     private const string GuardianFileName = "ProtectedApp.Guardian.exe";
     private const string GateFileName = "ProtectedApp.Gate.exe";
+    // Forty zeros cannot be a real certificate thumbprint. It marks a local
+    // build that has no Authenticode signature and is pinned by file hash.
+    internal const string UnsignedDevelopmentIdentity = "0000000000000000000000000000000000000000";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public static GuardianIntegrityResult VerifyAndRepair(string guardianPath) =>
@@ -137,6 +140,13 @@ internal static class GuardianIntegrity
         }
     }
 
+    internal static bool HasPinnedAuthenticodeIdentity()
+    {
+        var thumbprint = ReadExpectedSigner();
+        return thumbprint is not null
+            && !thumbprint.Equals(UnsignedDevelopmentIdentity, StringComparison.Ordinal);
+    }
+
     private static string? ReadExpectedSigner()
     {
         try
@@ -155,7 +165,7 @@ internal static class GuardianIntegrity
         return thumbprint.Length == 40 ? thumbprint : null;
     }
 
-    private static string? GetSignerThumbprint(string path)
+    internal static string? GetSignerThumbprint(string path)
     {
         try
         {
@@ -164,13 +174,19 @@ internal static class GuardianIntegrity
             // is what rejects a copied or altered signature. An untrusted or
             // expired root is still accepted: development builds are self-signed,
             // and the pinned thumbprint is the actual identity check. A bad
-            // digest or a missing signature is not.
-            if (!AuthenticodeBindsToFile(path)) return null;
+            // digest stays rejected. A file with no signature at all uses the
+            // unsigned-development identity, which only matches an installation
+            // that was itself installed without a signature.
+            var status = unchecked((uint)VerifyAuthenticodeBinding(path));
+            if (status == 0x800B0100) return UnsignedDevelopmentIdentity;
+            if (status is not (0 or 0x800B0109 or 0x800B010D or 0x800B0101)) return null;
 #pragma warning disable SYSLIB0057 // This extracts an Authenticode signer from an executable; X509CertificateLoader only loads certificate files.
             using var certificate = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
 #pragma warning restore SYSLIB0057
             var thumbprint = new string((certificate.Thumbprint ?? string.Empty).Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
-            return thumbprint.Length == 40 ? thumbprint : null;
+            return thumbprint.Length == 40 && !thumbprint.Equals(UnsignedDevelopmentIdentity, StringComparison.Ordinal)
+                ? thumbprint
+                : null;
         }
         catch { return null; }
     }

@@ -181,6 +181,55 @@ public sealed class GuardianResilienceTests
     }
 
     [Fact]
+    public void UnsignedDevelopmentIdentity_IsTheSignerOfAnExecutableWithoutASignature()
+    {
+        var exe = FindBuiltGuardianExecutable();
+        Assert.False(string.IsNullOrWhiteSpace(exe));
+        Assert.Equal(GuardianIntegrity.UnsignedDevelopmentIdentity, GuardianIntegrity.GetSignerThumbprint(exe!));
+
+        var root = Path.Combine(Path.GetTempPath(), "ProtectedApp.UnsignedIdentity.Tests", Guid.NewGuid().ToString("N"));
+        var guardian = Path.Combine(root, "ProtectedApp.Guardian.exe");
+        var gate = Path.Combine(root, "ProtectedApp.Gate.exe");
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.Copy(exe!, guardian);
+            File.Copy(exe!, gate);
+            var baseline = GuardianIntegrity.InitializeBaseline(guardian, gate,
+                Path.Combine(root, "guardian-integrity.json"), Path.Combine(root, "Recovery"),
+                expectedSignerReader: () => GuardianIntegrity.UnsignedDevelopmentIdentity);
+            Assert.False(baseline.Detected, baseline.Detail);
+            var verified = GuardianIntegrity.VerifyAndRepair(guardian, gate,
+                Path.Combine(root, "guardian-integrity.json"), Path.Combine(root, "Recovery"),
+                expectedSignerReader: () => GuardianIntegrity.UnsignedDevelopmentIdentity);
+            Assert.False(verified.Detected, verified.Detail);
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private static string? FindBuiltGuardianExecutable()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ProtectedApp.Service", "ProtectedApp.Service.csproj")))
+            {
+                foreach (var configuration in new[] { "Release", "Debug" })
+                {
+                    var exe = Path.Combine(dir.FullName, "ProtectedApp.Service", "bin", "x64", configuration,
+                        "net10.0-windows", "win-x64", "ProtectedApp.Guardian.exe");
+                    if (File.Exists(exe)) return exe;
+                }
+            }
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    [Fact]
     public void AuthenticodeBinding_RejectsAFileThatWasNeverSigned()
     {
         var path = Path.Combine(Path.GetTempPath(), "ProtectedApp.Authenticode.Tests", Guid.NewGuid().ToString("N") + ".exe");

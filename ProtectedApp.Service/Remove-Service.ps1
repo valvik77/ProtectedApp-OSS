@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Guardian-ScheduledTask.ps1')
 . (Join-Path $PSScriptRoot 'Integrity-Transaction.ps1')
 $serviceName = 'ProtectedAppGuardian'

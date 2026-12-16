@@ -106,6 +106,24 @@ try {
     New-GuardianIntegrityBaseline $guardian $gate $state $identityPath
     $manifest = Get-Content -LiteralPath (Join-Path $state 'guardian-integrity.json') -Raw | ConvertFrom-Json
     if ($manifest.SignerThumbprint -ne $identity) { throw 'El manifiesto perdio el firmante esperado.' }
+
+    $unsignedIdentity = '0' * 40
+    $unsignedPath = Join-Path $state 'unsigned.thumbprint'
+    $script:testSignature = [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null }
+    Set-GuardianSignerIdentity $null $guardian $gate $unsignedPath | Out-Null
+    if ((Read-GuardianSignerIdentity $unsignedPath) -ne $unsignedIdentity) { throw 'Una instalacion sin firma no quedo fijada.' }
+    if ((Test-ProtectedAppSharesGuardianIdentity $guardian $unsignedIdentity) -ne $unsignedIdentity) {
+        throw 'La aplicacion sin firma no coincide con Guardian.'
+    }
+    $script:testSignature = [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Thumbprint = $identity } }
+    Set-GuardianSignerIdentity $unsignedIdentity $guardian $gate $unsignedPath | Out-Null
+    if ((Read-GuardianSignerIdentity $unsignedPath) -ne $identity) { throw 'No se pudo pasar de una instalacion sin firma a una firmada.' }
+    $script:testSignature = [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null }
+    $rejected = $false
+    try { Set-GuardianSignerIdentity $identity $guardian $gate $unsignedPath | Out-Null } catch { $rejected = $true }
+    if (-not $rejected -or (Read-GuardianSignerIdentity $unsignedPath) -ne $identity) {
+        throw 'Una instalacion firmada acepto binarios sin firma.'
+    }
     Write-Output 'Correctos: sintaxis, 10 escenarios de rollback, linea base e identidad de firma.'
 }
 finally {

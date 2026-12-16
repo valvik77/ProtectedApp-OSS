@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$AppPath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'ProtectedApp.exe'),
     [string]$BootstrapSecretFile
 )
@@ -146,11 +146,7 @@ try {
     }
 
     $resolvedAppPath = (Resolve-Path -LiteralPath $AppPath).Path
-    $appSignature = Get-AuthenticodeSignature -LiteralPath $resolvedAppPath
-    $appIdentity = (([string]$appSignature.SignerCertificate.Thumbprint) -replace '[^0-9a-fA-F]', '').ToUpperInvariant()
-    if ($appSignature.Status -ne 'Valid' -or $appIdentity.Length -ne 40 -or $appIdentity -ne $guardianIdentity) {
-        throw 'ProtectedApp debe conservar una firma válida del mismo editor que Guardian.'
-    }
+    $appIdentity = Test-ProtectedAppSharesGuardianIdentity $resolvedAppPath $guardianIdentity
     $agentIdentity = [ordered]@{
         Version = 1
         Path = $resolvedAppPath
